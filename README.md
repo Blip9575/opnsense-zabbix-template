@@ -24,7 +24,7 @@ expected, that is written down in [Notes](#notes) rather than smoothed over.
 
 ## What it monitors
 
-127 items, 16 discovery rules with 75 item prototypes, 58 triggers, 42 macros and a dashboard
+127 items, 17 discovery rules with 84 item prototypes, 64 triggers, 47 macros and a dashboard
 with 9 pages.
 
 | Area | Source endpoint |
@@ -56,6 +56,7 @@ with 9 pages.
 | Certificate validity, discovered per certificate | `trust/cert/search` |
 | The status panel the firewall shows about itself | `core/system/status` |
 | DHCP leases, active and total, v4 and v6 | `kea/leases4/search`, `kea/leases6/search` |
+| Disk health and wear: endurance used, spare blocks, SMART health, NVMe critical warning, temperature (os-smart plugin) | `smart/service/list/detailed`, `smart/service/info` |
 
 ## Setup
 
@@ -132,6 +133,12 @@ else. That is the way to trade coverage against privilege:
 item. On a firewall where the plugin is not installed at all the route does not exist and the
 answer is HTTP 404, which is why the item ships disabled.
 
+`page-services-smart` (Services: SMART) is needed only for disk health. It comes from the
+os-smart plugin and covers `api/smart/service/*`, which also permits starting and aborting
+SMART self-tests, so it is **not** read only. Without the plugin or the privilege the
+discovery answers HTTP 404 or 403, which reads as no disks: nothing is discovered and nothing
+turns unsupported.
+
 ## Macros
 
 ### Connection
@@ -169,6 +176,9 @@ answer is HTTP 404, which is why the item ships disabled.
 | `{$OPNS.DNS.RECURSION.WARN}` | `1` | Average recursion time in seconds counting as slow |
 | `{$OPNS.DNS.HITRATIO.MIN}` | `60` | Cache hit ratio in percent below which the resolver is reported as working harder than it should |
 | `{$OPNS.CERT.EXPIRE.DAYS}` | `21d` | Lead time before a certificate expires |
+| `{$OPNS.SMART.PCT_USED.WARN}` | `80` | Rated write endurance used, in percent, raising a Warning. Per disk through context, e.g. `{$OPNS.SMART.PCT_USED.WARN:"ada0"}` |
+| `{$OPNS.SMART.PCT_USED.HIGH}` | `90` | Rated write endurance used, in percent, raising a High problem |
+| `{$OPNS.SMART.SPARE.MIN}` | `10` | Spare blocks, in percent, below which a High problem is raised |
 
 ### Discovery filters and switches
 
@@ -186,6 +196,7 @@ answer is HTTP 404, which is why the item ships disabled.
 | `{$OPNS.FS.FSTYPE.MATCHES}` / `.NOT_MATCHES` | filesystem list / `^\s$` | Filesystem discovery filter by type |
 | `{$OPNS.CERT.NAME.NOT_MATCHES}` | `^$` | Certificates excluded from discovery, by description |
 | `{$OPNS.CERT.IN_USE.MATCHES}` | `1` | Which certificates are discovered, matched against the in_use flag. Set to `.*` to watch every certificate in the store |
+| `{$OPNS.SMART.DISK.MATCHES}` / `.NOT_MATCHES` | `.+` / `^$` | SMART disk discovery filter by device name (`ada0`, `nvme0`) |
 
 ## Discovery
 
@@ -207,10 +218,11 @@ answer is HTTP 404, which is why the item ships disabled.
 | OpenVPN instances | servers and clients, their state and the number of connected clients |
 | OpenVPN sessions | one entry per connected client, named after the client |
 | Certificates | validity per certificate in the trust store |
+| SMART disks | disks that answer with a SMART status (os-smart plugin): endurance used, spare blocks, health, NVMe critical warning, temperature, power on hours, model and serial. Virtual disks have no SMART status and are left out |
 
 ## Triggers
 
-58 in total: 2 Disaster, 13 High, 13 Average, 21 Warning, 9 Info.
+64 in total: 2 Disaster, 17 High, 13 Average, 22 Warning, 10 Info.
 
 Trigger names carry no product prefix, following the Zabbix guidelines and the community
 template: Zabbix puts the host name in front of the trigger anyway.
@@ -219,7 +231,8 @@ Disaster is reserved for a gateway that is down and for a low UPS battery. High 
 cases where the firewall is losing packets or a tunnel is gone: denied kernel network memory,
 pf dropping packets for lack of memory, the state limit being hit, a filling source tracking
 table, a hot sensor, a CARP status change, a dead WireGuard instance or peer, an unconnected
-IPsec tunnel, an unreachable API and the UPS running on battery.
+IPsec tunnel, an unreachable API, the UPS running on battery, and a disk that is worn out,
+short of spare blocks or failing its own SMART check.
 
 Warning is the working range: utilisation and load, clock offset, swap in use, malformed
 packets, pf table entries filling up, protocol level errors. Info reports facts rather than

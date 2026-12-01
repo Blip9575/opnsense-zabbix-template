@@ -25,7 +25,7 @@ zabbix_export:
         table entries and the loaded ruleset with change detection, per interface traffic,
         errors, link state and blocked packets, protocol level errors, gateways, CARP, IPsec
         with phase 2 per connection, WireGuard, OpenVPN, services, clock synchronisation,
-        filesystems, firmware state, configuration changes and UPS. Interfaces, gateways,
+        filesystems, firmware state, configuration changes, UPS and disk health (os-smart). Interfaces, gateways,
         filesystems, swap devices, temperature sensors, netisr protocols, services, CARP
         addresses, IPsec tunnels, WireGuard peers, OpenVPN instances and the clients connected to
         them are discovered.
@@ -4915,6 +4915,333 @@ zabbix_export:
               path: $.device
             - lld_macro: '{#TYPE}'
               path: $.type
+        - uuid: 37d5c62fceee43249761fb658f6fead3
+          name: 'SMART disks'
+          type: HTTP_AGENT
+          key: opns.smart.discovery
+          delay: 1h
+          authtype: BASIC
+          username: '{$OPNS.KEY}'
+          password: '{$OPNS.SECRET}'
+          filter:
+            conditions:
+              - macro: '{#DISK}'
+                value: '{$OPNS.SMART.DISK.MATCHES}'
+              - macro: '{#DISK}'
+                value: '{$OPNS.SMART.DISK.NOT_MATCHES}'
+                operator: NOT_MATCHES_REGEX
+          lifetime: 7d
+          description: 'Disks with SMART support, from the os-smart plugin (POST smart/service/list/detailed, which runs smartctl -H per disk). Needs the Services: SMART privilege. Without the plugin or the privilege the API answers 404 or 403, which is taken as an empty list, so nothing is discovered and nothing reports an error.'
+          timeout: 30s
+          status_codes: '200,403,404'
+          url: 'https://{HOST.CONN}:{$OPNS.PORT}/api/smart/service/list/detailed'
+          request_method: POST
+          item_prototypes:
+            - uuid: edc4c839f17146a8a8c900301a4fdd75
+              name: 'Disk {#DISK}: Get SMART data'
+              type: HTTP_AGENT
+              key: 'opns.smart.raw[{#DISK}]'
+              delay: 1h
+              history: '0'
+              value_type: TEXT
+              authtype: BASIC
+              username: '{$OPNS.KEY}'
+              password: '{$OPNS.SECRET}'
+              description: 'smartctl -x for the disk, as JSON through the os-smart plugin (POST smart/service/info), reduced to the fields the items below read. Stores nothing.'
+              timeout: 30s
+              preprocessing:
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                        // smartctl -x --json=c through os-smart, reduced to the fields used here.
+                        // Keys the drive does not report are left out, so their items turn unsupported
+                        // instead of reading 0.
+                        var d = JSON.parse(value), o = d.output;
+                        if (typeof o !== 'object' || o === null) {
+                            throw 'no smartctl JSON for {#DISK}: ' + (d.message || String(o)).substring(0, 200);
+                        }
+                        if (!o.smart_status) {
+                            var msgs = [];
+                            var m = (o.smartctl && o.smartctl.messages) || [];
+                            for (var i = 0; i < m.length; i++) { msgs.push(m[i].string); }
+                            throw 'smartctl has no SMART status for {#DISK}: ' + msgs.join('; ');
+                        }
+                        var n = o.nvme_smart_health_information_log || null;
+                        var r = {
+                            model: o.model_name || '',
+                            serial: o.serial_number || '',
+                            health: o.smart_status.passed ? 1 : 0,
+                            critical_warning: n ? n.critical_warning : 0
+                        };
+                        if (o.endurance_used && o.endurance_used.current_percent !== undefined) {
+                            r.endurance_used = o.endurance_used.current_percent;
+                        } else if (n && n.percentage_used !== undefined) {
+                            r.endurance_used = n.percentage_used;
+                        } else if (o.ata_device_statistics) {
+                            var p = o.ata_device_statistics.pages || [];
+                            for (var a = 0; a < p.length; a++) {
+                                var t = p[a].table || [];
+                                for (var b = 0; b < t.length; b++) {
+                                    if (t[b].name === 'Percentage Used Endurance Indicator' && t[b].value !== undefined) {
+                                        r.endurance_used = t[b].value;
+                                    }
+                                }
+                            }
+                        }
+                        if (o.spare_available && o.spare_available.current_percent !== undefined) {
+                            r.spare = o.spare_available.current_percent;
+                        } else if (n && n.available_spare !== undefined) {
+                            r.spare = n.available_spare;
+                        }
+                        if (o.temperature && o.temperature.current !== undefined) { r.temperature = o.temperature.current; }
+                        if (o.power_on_time && o.power_on_time.hours !== undefined) { r.power_on_hours = o.power_on_time.hours; }
+                        return JSON.stringify(r);
+              url: 'https://{HOST.CONN}:{$OPNS.PORT}/api/smart/service/info'
+              posts: 'device={#DISK}&type=x&json=1'
+              request_method: POST
+              tags:
+                - tag: component
+                  value: storage
+                - tag: disk
+                  value: '{#DISK}'
+                - tag: component
+                  value: raw
+            - uuid: 4075b58c1748440ca42c118745231ecf
+              name: 'Disk {#DISK}: Endurance used'
+              type: DEPENDENT
+              key: 'opns.smart.endurance_used[{#DISK}]'
+              units: '%'
+              description: 'Share of the rated write endurance the drive reports as used: the NVMe Percentage Used field or the ATA Percentage Used Endurance Indicator (device statistics page 7). It can exceed 100. Unsupported on a drive that reports neither.'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.endurance_used'
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 6h
+              master_item:
+                key: 'opns.smart.raw[{#DISK}]'
+              tags:
+                - tag: component
+                  value: storage
+                - tag: disk
+                  value: '{#DISK}'
+              trigger_prototypes:
+                - uuid: 8955c381cbf94fd187bdfff3bf11e495
+                  expression: 'last(/OPNsense by REST API/opns.smart.endurance_used[{#DISK}])>{$OPNS.SMART.PCT_USED.HIGH:"{#DISK}"}'
+                  name: 'Disk {#DISK}: more than {$OPNS.SMART.PCT_USED.HIGH:"{#DISK}"}% of rated endurance used'
+                  opdata: 'Used: {ITEM.LASTVALUE1}'
+                  priority: HIGH
+                  description: 'The drive reports that most of its rated write endurance is used. Plan the replacement now.'
+                  tags:
+                    - tag: scope
+                      value: hardware
+                - uuid: 042b3a968c63459e875cc8bf5557ebe2
+                  expression: 'last(/OPNsense by REST API/opns.smart.endurance_used[{#DISK}])>{$OPNS.SMART.PCT_USED.WARN:"{#DISK}"}'
+                  name: 'Disk {#DISK}: more than {$OPNS.SMART.PCT_USED.WARN:"{#DISK}"}% of rated endurance used'
+                  opdata: 'Used: {ITEM.LASTVALUE1}'
+                  priority: WARNING
+                  description: 'The drive has used a large part of its rated write endurance. Plan a replacement.'
+                  dependencies:
+                    - name: 'Disk {#DISK}: more than {$OPNS.SMART.PCT_USED.HIGH:"{#DISK}"}% of rated endurance used'
+                      expression: 'last(/OPNsense by REST API/opns.smart.endurance_used[{#DISK}])>{$OPNS.SMART.PCT_USED.HIGH:"{#DISK}"}'
+                  tags:
+                    - tag: scope
+                      value: hardware
+            - uuid: 5e31ecada66a45d6838cd11573b31dab
+              name: 'Disk {#DISK}: Spare available'
+              type: DEPENDENT
+              key: 'opns.smart.spare[{#DISK}]'
+              units: '%'
+              description: 'Remaining spare blocks in percent, as smartctl reports them (NVMe Available Spare, ATA vendor attribute). Unsupported on a drive that reports neither.'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.spare'
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 6h
+              master_item:
+                key: 'opns.smart.raw[{#DISK}]'
+              tags:
+                - tag: component
+                  value: storage
+                - tag: disk
+                  value: '{#DISK}'
+              trigger_prototypes:
+                - uuid: 92920614d4f74a45bbd25391ec6f7d5d
+                  expression: 'last(/OPNsense by REST API/opns.smart.spare[{#DISK}])<{$OPNS.SMART.SPARE.MIN:"{#DISK}"}'
+                  name: 'Disk {#DISK}: spare blocks below {$OPNS.SMART.SPARE.MIN:"{#DISK}"}%'
+                  opdata: 'Spare: {ITEM.LASTVALUE1}'
+                  priority: HIGH
+                  description: 'The drive is running out of spare blocks to replace worn ones. Replace it.'
+                  tags:
+                    - tag: scope
+                      value: hardware
+            - uuid: f72264933135472fba726d53fb54635b
+              name: 'Disk {#DISK}: SMART health'
+              type: DEPENDENT
+              key: 'opns.smart.health[{#DISK}]'
+              description: 'Overall SMART self assessment: 1 passed, 0 failed.'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.health'
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 6h
+              master_item:
+                key: 'opns.smart.raw[{#DISK}]'
+              tags:
+                - tag: component
+                  value: storage
+                - tag: disk
+                  value: '{#DISK}'
+              trigger_prototypes:
+                - uuid: ff0771a5ede84b068ad2edde7032eb1e
+                  expression: 'last(/OPNsense by REST API/opns.smart.health[{#DISK}])=0'
+                  name: 'Disk {#DISK}: SMART health check failed'
+                  priority: HIGH
+                  description: 'The drive reports its own overall health check as failed. Back up the configuration and replace the drive.'
+                  tags:
+                    - tag: scope
+                      value: hardware
+            - uuid: b9619236e8ad44b5aed13ea21b47c859
+              name: 'Disk {#DISK}: NVMe critical warning'
+              type: DEPENDENT
+              key: 'opns.smart.critical_warning[{#DISK}]'
+              description: 'NVMe Critical Warning bitmask. 1 spare below threshold, 2 temperature, 4 reliability degraded, 8 read only, 16 volatile memory backup failed. Always 0 on SATA drives.'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.critical_warning'
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 6h
+              master_item:
+                key: 'opns.smart.raw[{#DISK}]'
+              tags:
+                - tag: component
+                  value: storage
+                - tag: disk
+                  value: '{#DISK}'
+              trigger_prototypes:
+                - uuid: fba7e6b6ee6143a68d3f0a5bdbdab5f9
+                  expression: 'last(/OPNsense by REST API/opns.smart.critical_warning[{#DISK}])>0'
+                  name: 'Disk {#DISK}: NVMe critical warning is set'
+                  event_name: 'Disk {#DISK}: NVMe critical warning is set (flags: {ITEM.LASTVALUE1})'
+                  opdata: 'Flags: {ITEM.LASTVALUE1}'
+                  priority: HIGH
+                  description: 'The NVMe controller reports a critical warning. The flags are in the event name; see the item description for their meaning.'
+                  tags:
+                    - tag: scope
+                      value: hardware
+            - uuid: a2b5d47549824446aeaa2002e09d460b
+              name: 'Disk {#DISK}: Temperature'
+              type: DEPENDENT
+              key: 'opns.smart.temperature[{#DISK}]'
+              units: '°C'
+              description: 'Drive temperature as the drive reports it.'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.temperature'
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1h
+              master_item:
+                key: 'opns.smart.raw[{#DISK}]'
+              tags:
+                - tag: component
+                  value: storage
+                - tag: disk
+                  value: '{#DISK}'
+            - uuid: be7846ccfe9b466d93c61e7f9797e006
+              name: 'Disk {#DISK}: Power on hours'
+              type: DEPENDENT
+              key: 'opns.smart.power_on_hours[{#DISK}]'
+              units: 'h'
+              description: 'Hours the drive has been powered on.'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.power_on_hours'
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 6h
+              master_item:
+                key: 'opns.smart.raw[{#DISK}]'
+              tags:
+                - tag: component
+                  value: storage
+                - tag: disk
+                  value: '{#DISK}'
+            - uuid: 33d80b5562024531949143b5a8961c94
+              name: 'Disk {#DISK}: Model'
+              type: DEPENDENT
+              key: 'opns.smart.model[{#DISK}]'
+              value_type: CHAR
+              description: 'Drive model.'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.model'
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1d
+              master_item:
+                key: 'opns.smart.raw[{#DISK}]'
+              tags:
+                - tag: component
+                  value: storage
+                - tag: disk
+                  value: '{#DISK}'
+            - uuid: bcdea769f79348f59296b1abe59aa062
+              name: 'Disk {#DISK}: Serial number'
+              type: DEPENDENT
+              key: 'opns.smart.serial[{#DISK}]'
+              value_type: CHAR
+              description: 'Drive serial number.'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.serial'
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1d
+              master_item:
+                key: 'opns.smart.raw[{#DISK}]'
+              tags:
+                - tag: component
+                  value: storage
+                - tag: disk
+                  value: '{#DISK}'
+              trigger_prototypes:
+                - uuid: 0ed106662ed84507a50d51737730df9d
+                  expression: 'last(/OPNsense by REST API/opns.smart.serial[{#DISK}],#1)<>last(/OPNsense by REST API/opns.smart.serial[{#DISK}],#2) and length(last(/OPNsense by REST API/opns.smart.serial[{#DISK}]))>0'
+                  name: 'Disk {#DISK}: drive has been replaced'
+                  priority: INFO
+                  description: 'The serial number has changed. Acknowledge to close the problem manually.'
+                  manual_close: 'YES'
+                  tags:
+                    - tag: scope
+                      value: hardware
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                    // Devices from os-smart's detailed list. Only devices that answer with a SMART
+                    // status are kept, which leaves out virtual disks and optical drives.
+                    // Without the plugin or the privilege the API answers 404 or 403: nothing is discovered.
+                    var d;
+                    try { d = JSON.parse(value); } catch (e) { return '[]'; }
+                    var l = (d && d.devices) || [], out = [];
+                    for (var i = 0; i < l.length; i++) {
+                        if (l[i] && l[i].device && l[i].state && l[i].state.smart_status) {
+                            out.push({'{#DISK}': l[i].device, '{#DISK.IDENT}': String(l[i].ident || '')});
+                        }
+                    }
+                    return JSON.stringify(out);
       macros:
         - macro: '{$OPNS.CPU.LOAD.MAX}'
           value: '2'
@@ -4953,6 +5280,21 @@ zabbix_export:
         - macro: '{$OPNS.NUT.HIGH.LOAD}'
           value: '80'
         - macro: '{$OPNS.SECRET}'
+        - macro: '{$OPNS.SMART.DISK.MATCHES}'
+          value: '.+'
+          description: 'Disks included in SMART discovery, by device name (ada0, nvme0).'
+        - macro: '{$OPNS.SMART.DISK.NOT_MATCHES}'
+          value: '^$'
+          description: 'Disks excluded from SMART discovery, by device name. Excludes nothing by default.'
+        - macro: '{$OPNS.SMART.PCT_USED.HIGH}'
+          value: '90'
+          description: 'Rated endurance used, in percent, above which a High problem is raised. Per disk through context.'
+        - macro: '{$OPNS.SMART.PCT_USED.WARN}'
+          value: '80'
+          description: 'Rated endurance used, in percent, above which a Warning problem is raised. Per disk through context.'
+        - macro: '{$OPNS.SMART.SPARE.MIN}'
+          value: '10'
+          description: 'Spare blocks in percent below which a High problem is raised. Per disk through context.'
         - macro: '{$OPNS.STATE.TABLE.UTIL.MAX}'
           value: '90'
         - macro: '{$OPNS.PORT}'
