@@ -176,8 +176,8 @@ turns unsupported.
 | `{$OPNS.DNS.RECURSION.WARN}` | `1` | Average recursion time in seconds counting as slow |
 | `{$OPNS.DNS.HITRATIO.MIN}` | `60` | Cache hit ratio in percent below which the resolver is reported as working harder than it should |
 | `{$OPNS.CERT.EXPIRE.DAYS}` | `21d` | Lead time before a certificate expires |
-| `{$OPNS.SMART.PCT_USED.WARN}` | `80` | Rated write endurance used, in percent, raising a Warning. Per disk through context, e.g. `{$OPNS.SMART.PCT_USED.WARN:"ada0"}` |
-| `{$OPNS.SMART.PCT_USED.HIGH}` | `90` | Rated write endurance used, in percent, raising a High problem |
+| `{$OPNS.SMART.PCT_USED.WARN}` | `50` | Rated write endurance used, in percent, raising a Warning. Per disk through context, e.g. `{$OPNS.SMART.PCT_USED.WARN:"ada0"}` |
+| `{$OPNS.SMART.PCT_USED.HIGH}` | `75` | Rated write endurance used, in percent, raising a High problem |
 | `{$OPNS.SMART.SPARE.MIN}` | `10` | Spare blocks, in percent, below which a High problem is raised |
 
 ### Discovery filters and switches
