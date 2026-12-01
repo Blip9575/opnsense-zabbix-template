@@ -5068,8 +5068,11 @@ zabbix_export:
                       var j = JSON.parse(value), p = null;
                       for (var i = 0; i < j.pools.length; i++) { if (j.pools[i].name === '{#ZPOOL}') { p = j.pools[i]; } }
                       if (p === null) { throw 'pool {#ZPOOL} not in the report'; }
-                      if (p.frag === null || p.frag === undefined) { throw 'no frag'; }
-                      return p.frag;
+                      if (p.frag === null || p.frag === undefined) { return '{}'; }
+                      return JSON.stringify({v: p.frag});
+                - type: JSONPATH
+                  parameters:
+                    - $.v
                   error_handler: DISCARD_VALUE
                 - type: DISCARD_UNCHANGED_HEARTBEAT
                   parameters:
@@ -5151,9 +5154,12 @@ zabbix_export:
                       var j = JSON.parse(value), p = null;
                       for (var i = 0; i < j.pools.length; i++) { if (j.pools[i].name === '{#ZPOOL}') { p = j.pools[i]; } }
                       if (p === null) { throw 'pool {#ZPOOL} not in the report'; }
-                      if (p.scan_type === 'none') { return 0; }
-                      if (p.scan_type !== 'scrub' || p.scan_running === 1) { throw 'no finished scrub in zpool status'; }
-                      return p.scan_end;
+                      if (p.scan_type === 'none') { return JSON.stringify({v: 0}); }
+                      if (p.scan_type !== 'scrub' || p.scan_running === 1) { return '{}'; }
+                      return JSON.stringify({v: p.scan_end});
+                - type: JSONPATH
+                  parameters:
+                    - $.v
                   error_handler: DISCARD_VALUE
                 - type: DISCARD_UNCHANGED_HEARTBEAT
                   parameters:
@@ -5187,8 +5193,11 @@ zabbix_export:
                       var j = JSON.parse(value), p = null;
                       for (var i = 0; i < j.pools.length; i++) { if (j.pools[i].name === '{#ZPOOL}') { p = j.pools[i]; } }
                       if (p === null) { throw 'pool {#ZPOOL} not in the report'; }
-                      if (p.scan_type !== 'scrub' || p.scan_running === 1 || p.scan_errors === null) { throw 'no finished scrub'; }
-                      return p.scan_errors;
+                      if (p.scan_type !== 'scrub' || p.scan_running === 1 || p.scan_errors === null) { return '{}'; }
+                      return JSON.stringify({v: p.scan_errors});
+                - type: JSONPATH
+                  parameters:
+                    - $.v
                   error_handler: DISCARD_VALUE
                 - type: DISCARD_UNCHANGED_HEARTBEAT
                   parameters:
@@ -5224,8 +5233,11 @@ zabbix_export:
                       var j = JSON.parse(value), p = null;
                       for (var i = 0; i < j.pools.length; i++) { if (j.pools[i].name === '{#ZPOOL}') { p = j.pools[i]; } }
                       if (p === null) { throw 'pool {#ZPOOL} not in the report'; }
-                      if (p.scan_type !== 'scrub' || p.scan_running === 1 || p.scan_repaired === null) { throw 'no finished scrub'; }
-                      return p.scan_repaired;
+                      if (p.scan_type !== 'scrub' || p.scan_running === 1 || p.scan_repaired === null) { return '{}'; }
+                      return JSON.stringify({v: p.scan_repaired});
+                - type: JSONPATH
+                  parameters:
+                    - $.v
                   error_handler: DISCARD_VALUE
                 - type: DISCARD_UNCHANGED_HEARTBEAT
                   parameters:
@@ -5260,8 +5272,11 @@ zabbix_export:
                       var j = JSON.parse(value), p = null;
                       for (var i = 0; i < j.pools.length; i++) { if (j.pools[i].name === '{#ZPOOL}') { p = j.pools[i]; } }
                       if (p === null) { throw 'pool {#ZPOOL} not in the report'; }
-                      if (p.scan_type !== 'resilver' || p.scan_running === 1 || p.scan_errors === null) { throw 'no finished resilver'; }
-                      return p.scan_errors;
+                      if (p.scan_type !== 'resilver' || p.scan_running === 1 || p.scan_errors === null) { return '{}'; }
+                      return JSON.stringify({v: p.scan_errors});
+                - type: JSONPATH
+                  parameters:
+                    - $.v
                   error_handler: DISCARD_VALUE
                 - type: DISCARD_UNCHANGED_HEARTBEAT
                   parameters:
