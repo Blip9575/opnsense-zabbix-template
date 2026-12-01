@@ -2879,6 +2879,40 @@ zabbix_export:
               tags:
                 - tag: scope
                   value: notice
+        - uuid: a3f2f3bee7d34de9aa0b3b39b1cb1e13
+          name: 'RAW ZFS pool status'
+          type: HTTP_AGENT
+          key: opns.zpool.raw
+          delay: 10m
+          history: '0'
+          value_type: TEXT
+          authtype: BASIC
+          username: '{$OPNS.KEY}'
+          password: '{$OPNS.SECRET}'
+          description: 'Newest ZPOOLSTATUS line in the system log, written hourly by zpoolmon.sh (see README: ZFS pools). Needs the Diagnostics: Logs: System privilege. Without the script, on a UFS install or without the privilege the result is an empty pool list, so nothing is discovered.'
+          timeout: 30s
+          url: 'https://{HOST.CONN}:{$OPNS.PORT}/api/diagnostics/log/core/system'
+          request_method: POST
+          posts: 'current=1&rowCount=1&searchPhrase=ZPOOLSTATUS'
+          status_codes: '200,403'
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  // Newest "ZPOOLSTATUS {...}" line that zpoolmon.sh logs hourly (see README).
+                  // No line (no script, UFS install) or no privilege (403): no pools.
+                  var d;
+                  try { d = JSON.parse(value); } catch (e) { return '{"time":0,"pools":[]}'; }
+                  var r = (d && d.rows && d.rows[0]) || null;
+                  if (r === null || typeof r.line !== 'string') { return '{"time":0,"pools":[]}'; }
+                  var i = r.line.indexOf('ZPOOLSTATUS ');
+                  if (i < 0) { return '{"time":0,"pools":[]}'; }
+                  var j = JSON.parse(r.line.substring(i + 12));
+                  if (!j.pools) { throw 'ZPOOLSTATUS line without pools: ' + r.line.substring(0, 200); }
+                  return JSON.stringify(j);
+          tags:
+            - tag: component
+              value: raw
       discovery_rules:
         - uuid: 504c286823af4f10aab2af2d048252eb
           name: 'Disk Discovery'
@@ -4915,6 +4949,380 @@ zabbix_export:
               path: $.device
             - lld_macro: '{#TYPE}'
               path: $.type
+        - uuid: c07674397f98478b9ca7afbb9f52e7ec
+          name: 'ZFS pools'
+          type: DEPENDENT
+          key: opns.zpool.discovery
+          lifetime: 7d
+          description: 'Pools from the zpoolmon.sh report. Empty without the script (README: ZFS pools).'
+          item_prototypes:
+            - uuid: 6a131b10dd3b4195859d7c6765c2dcac
+              name: 'ZFS pool {#ZPOOL}: Health'
+              type: DEPENDENT
+              key: 'opns.zpool.health[{#ZPOOL}]'
+              value_type: CHAR
+              description: 'Pool state from zpool list: ONLINE, DEGRADED, FAULTED, OFFLINE, UNAVAIL or REMOVED.'
+              preprocessing:
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      var j = JSON.parse(value), p = null;
+                      for (var i = 0; i < j.pools.length; i++) { if (j.pools[i].name === '{#ZPOOL}') { p = j.pools[i]; } }
+                      if (p === null) { throw 'pool {#ZPOOL} not in the report'; }
+                      return p.health;
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1h
+              master_item:
+                key: opns.zpool.raw
+              tags:
+                - tag: component
+                  value: storage
+                - tag: zpool
+                  value: '{#ZPOOL}'
+              trigger_prototypes:
+                - uuid: d918b2ee755d491c8175ecf662cd9fb9
+                  expression: 'last(/OPNsense by REST API/opns.zpool.health[{#ZPOOL}])<>"ONLINE"'
+                  name: 'ZFS pool {#ZPOOL} is {ITEM.LASTVALUE1}'
+                  priority: HIGH
+                  description: 'The pool is not ONLINE. Check zpool status on the firewall; a single disk pool that is not ONLINE has lost data or is about to.'
+                  tags:
+                    - tag: scope
+                      value: hardware
+            - uuid: 41c4186160d04617a8d806a36970a947
+              name: 'ZFS pool {#ZPOOL}: Device errors'
+              type: DEPENDENT
+              key: 'opns.zpool.errors[{#ZPOOL}]'
+              description: 'Sum of the READ, WRITE and CKSUM counters of every device in zpool status. They reset on zpool clear or a reboot.'
+              preprocessing:
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      var j = JSON.parse(value), p = null;
+                      for (var i = 0; i < j.pools.length; i++) { if (j.pools[i].name === '{#ZPOOL}') { p = j.pools[i]; } }
+                      if (p === null) { throw 'pool {#ZPOOL} not in the report'; }
+                      return p.errors;
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1h
+              master_item:
+                key: opns.zpool.raw
+              tags:
+                - tag: component
+                  value: storage
+                - tag: zpool
+                  value: '{#ZPOOL}'
+              trigger_prototypes:
+                - uuid: ba4126c4469b4f0699f01bccc121d959
+                  expression: 'last(/OPNsense by REST API/opns.zpool.errors[{#ZPOOL}])>0'
+                  name: 'ZFS pool {#ZPOOL} has device errors'
+                  opdata: 'Errors: {ITEM.LASTVALUE1}'
+                  priority: HIGH
+                  description: 'zpool status counts read, write or checksum errors on the pool devices. With one disk ZFS cannot repair them. Check the disk (SMART) and zpool status -v.'
+                  tags:
+                    - tag: scope
+                      value: hardware
+            - uuid: e2acf01ecd054a028aac1114a46fea6d
+              name: 'ZFS pool {#ZPOOL}: Data errors'
+              type: DEPENDENT
+              key: 'opns.zpool.data_errors[{#ZPOOL}]'
+              description: 'Files with permanent errors (the errors: line of zpool status).'
+              preprocessing:
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      var j = JSON.parse(value), p = null;
+                      for (var i = 0; i < j.pools.length; i++) { if (j.pools[i].name === '{#ZPOOL}') { p = j.pools[i]; } }
+                      if (p === null) { throw 'pool {#ZPOOL} not in the report'; }
+                      return p.data_errors;
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1h
+              master_item:
+                key: opns.zpool.raw
+              tags:
+                - tag: component
+                  value: storage
+                - tag: zpool
+                  value: '{#ZPOOL}'
+              trigger_prototypes:
+                - uuid: 530ee39145d543b3b423510bc971d674
+                  expression: 'last(/OPNsense by REST API/opns.zpool.data_errors[{#ZPOOL}])>0'
+                  name: 'ZFS pool {#ZPOOL} has permanent data errors'
+                  opdata: 'Files: {ITEM.LASTVALUE1}'
+                  priority: HIGH
+                  description: 'zpool status lists files with permanent errors. Restore them, or reinstall and restore the configuration.'
+                  tags:
+                    - tag: scope
+                      value: hardware
+            - uuid: 38f1c50378a84e52ac6c42e6052bb9f5
+              name: 'ZFS pool {#ZPOOL}: Fragmentation'
+              type: DEPENDENT
+              key: 'opns.zpool.frag[{#ZPOOL}]'
+              units: '%'
+              description: 'Free space fragmentation.'
+              preprocessing:
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      var j = JSON.parse(value), p = null;
+                      for (var i = 0; i < j.pools.length; i++) { if (j.pools[i].name === '{#ZPOOL}') { p = j.pools[i]; } }
+                      if (p === null) { throw 'pool {#ZPOOL} not in the report'; }
+                      if (p.frag === null || p.frag === undefined) { throw 'no frag'; }
+                      return p.frag;
+                  error_handler: DISCARD_VALUE
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1h
+              master_item:
+                key: opns.zpool.raw
+              tags:
+                - tag: component
+                  value: storage
+                - tag: zpool
+                  value: '{#ZPOOL}'
+              trigger_prototypes:
+                - uuid: 2487590f3cf9403eb303f09249acdfd9
+                  expression: 'last(/OPNsense by REST API/opns.zpool.frag[{#ZPOOL}])>{$OPNS.ZPOOL.FRAG.WARN:"{#ZPOOL}"}'
+                  name: 'ZFS pool {#ZPOOL} fragmentation is over {$OPNS.ZPOOL.FRAG.WARN:"{#ZPOOL}"}%'
+                  opdata: 'Fragmentation: {ITEM.LASTVALUE1}'
+                  priority: WARNING
+                  description: 'Free space is heavily fragmented, which slows writes.'
+                  tags:
+                    - tag: scope
+                      value: hardware
+            - uuid: b23799e1182246889c40fe2a8891ba93
+              name: 'ZFS pool {#ZPOOL}: Capacity used'
+              type: DEPENDENT
+              key: 'opns.zpool.cap[{#ZPOOL}]'
+              units: '%'
+              description: 'Share of the pool allocated (zpool list capacity).'
+              preprocessing:
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      var j = JSON.parse(value), p = null;
+                      for (var i = 0; i < j.pools.length; i++) { if (j.pools[i].name === '{#ZPOOL}') { p = j.pools[i]; } }
+                      if (p === null) { throw 'pool {#ZPOOL} not in the report'; }
+                      return p.cap;
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1h
+              master_item:
+                key: opns.zpool.raw
+              tags:
+                - tag: component
+                  value: storage
+                - tag: zpool
+                  value: '{#ZPOOL}'
+            - uuid: fb8bc2c8ca7442ec9cf058a8a1d2783a
+              name: 'ZFS pool {#ZPOOL}: Scan running'
+              type: DEPENDENT
+              key: 'opns.zpool.scan_running[{#ZPOOL}]'
+              description: '1 while a scrub or resilver runs, else 0.'
+              preprocessing:
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      var j = JSON.parse(value), p = null;
+                      for (var i = 0; i < j.pools.length; i++) { if (j.pools[i].name === '{#ZPOOL}') { p = j.pools[i]; } }
+                      if (p === null) { throw 'pool {#ZPOOL} not in the report'; }
+                      return p.scan_running;
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1h
+              master_item:
+                key: opns.zpool.raw
+              tags:
+                - tag: component
+                  value: storage
+                - tag: zpool
+                  value: '{#ZPOOL}'
+            - uuid: c37a012560e84da8aaf34147fc570b14
+              name: 'ZFS pool {#ZPOOL}: Last scrub finished'
+              type: DEPENDENT
+              key: 'opns.zpool.scrub_end[{#ZPOOL}]'
+              units: 'unixtime'
+              description: 'When the last scrub finished. Only the most recent scan is in zpool status: while a resilver is the latest scan the value is kept. 0 means the pool has never been scrubbed.'
+              preprocessing:
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      var j = JSON.parse(value), p = null;
+                      for (var i = 0; i < j.pools.length; i++) { if (j.pools[i].name === '{#ZPOOL}') { p = j.pools[i]; } }
+                      if (p === null) { throw 'pool {#ZPOOL} not in the report'; }
+                      if (p.scan_type === 'none') { return 0; }
+                      if (p.scan_type !== 'scrub' || p.scan_running === 1) { throw 'no finished scrub in zpool status'; }
+                      return p.scan_end;
+                  error_handler: DISCARD_VALUE
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1h
+              master_item:
+                key: opns.zpool.raw
+              tags:
+                - tag: component
+                  value: storage
+                - tag: zpool
+                  value: '{#ZPOOL}'
+              trigger_prototypes:
+                - uuid: 95ac367276e44255b9dc20c3d9e9d438
+                  expression: 'now()-last(/OPNsense by REST API/opns.zpool.scrub_end[{#ZPOOL}])>{$OPNS.ZPOOL.SCRUB.MAX:"{#ZPOOL}"}*1d'
+                  name: 'ZFS pool {#ZPOOL}: no scrub for over {$OPNS.ZPOOL.SCRUB.MAX:"{#ZPOOL}"} days'
+                  opdata: 'Last: {ITEM.LASTVALUE1}'
+                  priority: WARNING
+                  description: 'Scrubs read every block and find silent damage early. OPNsense can schedule them as a cron job (command ZFS pool scrub).'
+                  tags:
+                    - tag: scope
+                      value: hardware
+            - uuid: 42e5b6f64c6740b7adea6cf204da3119
+              name: 'ZFS pool {#ZPOOL}: Last scrub errors'
+              type: DEPENDENT
+              key: 'opns.zpool.scrub_errors[{#ZPOOL}]'
+              description: 'Errors the last completed scrub reported.'
+              preprocessing:
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      var j = JSON.parse(value), p = null;
+                      for (var i = 0; i < j.pools.length; i++) { if (j.pools[i].name === '{#ZPOOL}') { p = j.pools[i]; } }
+                      if (p === null) { throw 'pool {#ZPOOL} not in the report'; }
+                      if (p.scan_type !== 'scrub' || p.scan_running === 1 || p.scan_errors === null) { throw 'no finished scrub'; }
+                      return p.scan_errors;
+                  error_handler: DISCARD_VALUE
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1h
+              master_item:
+                key: opns.zpool.raw
+              tags:
+                - tag: component
+                  value: storage
+                - tag: zpool
+                  value: '{#ZPOOL}'
+              trigger_prototypes:
+                - uuid: f9d67c03f69d45e78d3e8aa596c958de
+                  expression: 'last(/OPNsense by REST API/opns.zpool.scrub_errors[{#ZPOOL}])>0'
+                  name: 'ZFS pool {#ZPOOL}: last scrub found errors'
+                  opdata: 'Errors: {ITEM.LASTVALUE1}'
+                  priority: HIGH
+                  description: 'The last scrub reported errors. Check zpool status -v. Clears when a later scrub finishes clean; can be closed by hand.'
+                  manual_close: 'YES'
+                  tags:
+                    - tag: scope
+                      value: hardware
+            - uuid: d4754aff3d634f5db9577c6b5720de61
+              name: 'ZFS pool {#ZPOOL}: Last scrub repaired'
+              type: DEPENDENT
+              key: 'opns.zpool.scrub_repaired[{#ZPOOL}]'
+              units: 'B'
+              description: 'Bytes the last completed scrub repaired.'
+              preprocessing:
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      var j = JSON.parse(value), p = null;
+                      for (var i = 0; i < j.pools.length; i++) { if (j.pools[i].name === '{#ZPOOL}') { p = j.pools[i]; } }
+                      if (p === null) { throw 'pool {#ZPOOL} not in the report'; }
+                      if (p.scan_type !== 'scrub' || p.scan_running === 1 || p.scan_repaired === null) { throw 'no finished scrub'; }
+                      return p.scan_repaired;
+                  error_handler: DISCARD_VALUE
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1h
+              master_item:
+                key: opns.zpool.raw
+              tags:
+                - tag: component
+                  value: storage
+                - tag: zpool
+                  value: '{#ZPOOL}'
+              trigger_prototypes:
+                - uuid: 54c1a53658b347638d54f655dbb774c5
+                  expression: 'last(/OPNsense by REST API/opns.zpool.scrub_repaired[{#ZPOOL}])>0'
+                  name: 'ZFS pool {#ZPOOL}: last scrub repaired data'
+                  opdata: 'Repaired: {ITEM.LASTVALUE1}'
+                  priority: WARNING
+                  description: 'The last scrub had to repair data. Repeated repairs point to a failing disk. Clears when a later scrub repairs nothing; can be closed by hand.'
+                  manual_close: 'YES'
+                  tags:
+                    - tag: scope
+                      value: hardware
+            - uuid: 4a3ce0021ab248c98f653115476c77fc
+              name: 'ZFS pool {#ZPOOL}: Last resilver errors'
+              type: DEPENDENT
+              key: 'opns.zpool.resilver_errors[{#ZPOOL}]'
+              description: 'Errors the last completed resilver reported.'
+              preprocessing:
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      var j = JSON.parse(value), p = null;
+                      for (var i = 0; i < j.pools.length; i++) { if (j.pools[i].name === '{#ZPOOL}') { p = j.pools[i]; } }
+                      if (p === null) { throw 'pool {#ZPOOL} not in the report'; }
+                      if (p.scan_type !== 'resilver' || p.scan_running === 1 || p.scan_errors === null) { throw 'no finished resilver'; }
+                      return p.scan_errors;
+                  error_handler: DISCARD_VALUE
+                - type: DISCARD_UNCHANGED_HEARTBEAT
+                  parameters:
+                    - 1h
+              master_item:
+                key: opns.zpool.raw
+              tags:
+                - tag: component
+                  value: storage
+                - tag: zpool
+                  value: '{#ZPOOL}'
+              trigger_prototypes:
+                - uuid: 681f0eea5dcc404c864518799fa83e16
+                  expression: 'last(/OPNsense by REST API/opns.zpool.resilver_errors[{#ZPOOL}])>0'
+                  name: 'ZFS pool {#ZPOOL}: last resilver finished with errors'
+                  opdata: 'Errors: {ITEM.LASTVALUE1}'
+                  priority: HIGH
+                  description: 'The last resilver reported errors. Check zpool status -v. Can be closed by hand.'
+                  manual_close: 'YES'
+                  tags:
+                    - tag: scope
+                      value: hardware
+            - uuid: 668459e7d39546ba8e7cd34745cf2d9c
+              name: 'ZFS pool {#ZPOOL}: Report time'
+              type: DEPENDENT
+              key: 'opns.zpool.report_time[{#ZPOOL}]'
+              units: 'unixtime'
+              description: 'When zpoolmon.sh last logged the pool state (hourly cron job).'
+              preprocessing:
+                - type: JAVASCRIPT
+                  parameters:
+                    - |
+                      var j = JSON.parse(value), p = null;
+                      for (var i = 0; i < j.pools.length; i++) { if (j.pools[i].name === '{#ZPOOL}') { p = j.pools[i]; } }
+                      if (p === null) { throw 'pool {#ZPOOL} not in the report'; }
+                      return j.time;
+              master_item:
+                key: opns.zpool.raw
+              tags:
+                - tag: component
+                  value: storage
+                - tag: zpool
+                  value: '{#ZPOOL}'
+              trigger_prototypes:
+                - uuid: 0aaa14f9d9b1402c93f36e49083e719e
+                  expression: 'nodata(/OPNsense by REST API/opns.zpool.report_time[{#ZPOOL}],3h)=1'
+                  name: 'ZFS pool {#ZPOOL}: status not reported for 3h'
+                  priority: WARNING
+                  description: 'The hourly zpoolmon cron job has stopped logging, so the pool items above are stale. Check System: Settings: Cron and /usr/local/sbin/zpoolmon.sh.'
+                  tags:
+                    - tag: scope
+                      value: hardware
+          master_item:
+            key: opns.zpool.raw
+          preprocessing:
+            - type: JAVASCRIPT
+              parameters:
+                - |
+                  var j = JSON.parse(value), out = [];
+                  for (var i = 0; i < j.pools.length; i++) { out.push({'{#ZPOOL}': j.pools[i].name}); }
+                  return JSON.stringify(out);
       macros:
         - macro: '{$OPNS.CPU.LOAD.MAX}'
           value: '2'
@@ -5031,6 +5439,12 @@ zabbix_export:
         - macro: '{$OPNS.TEMP.CRIT}'
           value: '80'
           description: Temperature threshold in degrees Celsius. Sensors on one board tolerate very different values, so this can be overridden per sensor with the sensor name as context, for example {$OPNS.TEMP.CRIT:"dev.cpu.0.temperature"}.
+        - macro: '{$OPNS.ZPOOL.FRAG.WARN}'
+          value: '80'
+          description: 'ZFS pool fragmentation in percent raising a Warning. Per pool through context.'
+        - macro: '{$OPNS.ZPOOL.SCRUB.MAX}'
+          value: '40'
+          description: 'Days without a finished scrub before a Warning. Per pool through context.'
       # --- dashboard rebuilt, see merged/dashboard.py ---
       dashboards:
         - uuid: 91c43f819db04379b80b032a8f79dea7

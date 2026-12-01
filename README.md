@@ -24,7 +24,7 @@ expected, that is written down in [Notes](#notes) rather than smoothed over.
 
 ## What it monitors
 
-127 items, 16 discovery rules with 75 item prototypes, 58 triggers, 42 macros and a dashboard
+128 items, 17 discovery rules with 86 item prototypes, 67 triggers, 44 macros and a dashboard
 with 9 pages.
 
 | Area | Source endpoint |
@@ -56,6 +56,7 @@ with 9 pages.
 | Certificate validity, discovered per certificate | `trust/cert/search` |
 | The status panel the firewall shows about itself | `core/system/status` |
 | DHCP leases, active and total, v4 and v6 | `kea/leases4/search`, `kea/leases6/search` |
+| ZFS pools: health, device and data errors, last scrub and resilver, fragmentation (needs `zpoolmon.sh`, see [ZFS pools](#zfs-pools)) | `diagnostics/log/core/system` |
 
 ## Setup
 
@@ -169,6 +170,8 @@ answer is HTTP 404, which is why the item ships disabled.
 | `{$OPNS.DNS.RECURSION.WARN}` | `1` | Average recursion time in seconds counting as slow |
 | `{$OPNS.DNS.HITRATIO.MIN}` | `60` | Cache hit ratio in percent below which the resolver is reported as working harder than it should |
 | `{$OPNS.CERT.EXPIRE.DAYS}` | `21d` | Lead time before a certificate expires |
+| `{$OPNS.ZPOOL.SCRUB.MAX}` | `40` | Days without a finished scrub before a Warning, per pool through context |
+| `{$OPNS.ZPOOL.FRAG.WARN}` | `80` | ZFS pool fragmentation in percent raising a Warning |
 
 ### Discovery filters and switches
 
@@ -207,10 +210,11 @@ answer is HTTP 404, which is why the item ships disabled.
 | OpenVPN instances | servers and clients, their state and the number of connected clients |
 | OpenVPN sessions | one entry per connected client, named after the client |
 | Certificates | validity per certificate in the trust store |
+| ZFS pools | pools in the latest `zpoolmon.sh` report: health, errors, scrub and resilver results, fragmentation, capacity |
 
 ## Triggers
 
-58 in total: 2 Disaster, 13 High, 13 Average, 21 Warning, 9 Info.
+67 in total: 2 Disaster, 18 High, 13 Average, 25 Warning, 9 Info.
 
 Trigger names carry no product prefix, following the Zabbix guidelines and the community
 template: Zabbix puts the host name in front of the trigger anyway.
@@ -241,6 +245,28 @@ Nine pages, 96 widgets. The grid is the full 72 columns wide.
 | Kernel and protocols | mbuf utilisation, clusters in use, denied requests, netisr drops per protocol, IP and TCP error rates |
 | Services, clock and power | every service as a honeycomb, clock synchronisation, offset, stratum, reachable peers, CARP demotion and maintenance, UPS battery, status, load and runtime |
 | Resolver, certificates and leases | DNS cache hit ratio, query rate, recursion time and queue, the system status message, query and recursion graphs, DHCP leases, and certificate expiry as a honeycomb |
+
+## ZFS pools
+
+The REST API has no endpoint for `zpool status`. A small read-only script,
+[`zpoolmon.sh`](zabbix-scripts/zpoolmon.sh), logs one line per run to the system log:
+
+    ZPOOLSTATUS {"time":...,"pools":[{"name":"zroot","health":"ONLINE","frag":9,"cap":3,"errors":0,...}]}
+
+The template reads the newest such line through `diagnostics/log/core/system` (privilege
+Diagnostics: Logs: System, which the HA sync items use too) and discovers each pool. Without the
+script, on a UFS install or without the privilege, nothing is discovered.
+
+Install on the firewall (survives firmware updates: neither file belongs to a package):
+
+1. `/usr/local/sbin/zpoolmon.sh`, mode 755
+2. `/usr/local/opnsense/service/conf/actions.d/actions_zpoolmon.conf` ([file](zabbix-scripts/actions_zpoolmon.conf)), then `service configd restart`
+3. System: Settings: Cron: a job with the command "ZFS pool status to the system log (Zabbix)", hourly
+4. Recommended: a second job with "ZFS pool scrub", parameter `zroot`, once a month
+
+Triggers: pool not ONLINE, device errors, permanent data errors, last scrub errors and last
+resilver errors (High); scrub repaired data, no scrub for `{$OPNS.ZPOOL.SCRUB.MAX}` days,
+fragmentation, and no report for 3 hours (Warning).
 
 ## Notes
 
