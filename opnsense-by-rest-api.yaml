@@ -537,6 +537,7 @@ zabbix_export:
           name: 'RAW Firewallaction'
           type: HTTP_AGENT
           key: opns.raw.fw.action
+          delay: '{$OPNS.INTERVAL.STATS}'
           history: '0'
           value_type: TEXT
           authtype: BASIC
@@ -550,6 +551,7 @@ zabbix_export:
           name: 'RAW Firewall Interfaces'
           type: HTTP_AGENT
           key: opns.raw.fw.interface.stat
+          delay: '{$OPNS.INTERVAL.STATS}'
           history: '0'
           value_type: TEXT
           authtype: BASIC
@@ -612,6 +614,7 @@ zabbix_export:
           name: 'RAW Interfaces'
           type: HTTP_AGENT
           key: opns.raw.interfaces.stat
+          delay: '{$OPNS.INTERVAL.STATS}'
           history: '0'
           value_type: TEXT
           authtype: BASIC
@@ -785,7 +788,7 @@ zabbix_export:
           name: 'OPNsense: System activity (raw)'
           type: HTTP_AGENT
           key: opns.activity.raw
-          delay: 1m
+          delay: '{$OPNS.INTERVAL.STATS}'
           history: '0'
           value_type: TEXT
           trends: '0'
@@ -974,7 +977,7 @@ zabbix_export:
           name: 'OPNsense: CPU type (raw)'
           type: HTTP_AGENT
           key: opns.cpu.raw
-          delay: 1m
+          delay: 1h
           history: '0'
           value_type: TEXT
           trends: '0'
@@ -1042,7 +1045,7 @@ zabbix_export:
               value: cpu
           triggers:
             - uuid: b8d1df19a30b4748a4d76455246e703a
-              expression: avg(/OPNsense by REST API/opns.cpu.util,10m)>{$OPNS.CPU.UTIL.WARN}
+              expression: avg(/OPNsense by REST API/opns.cpu.util,15m)>{$OPNS.CPU.UTIL.WARN}
               name: CPU utilization is high
               priority: WARNING
               description: 'Sustained load on the processor. Read alongside the interrupt share: if that dominates, the limit is packet handling rather than anything running on the box.'
@@ -1251,7 +1254,7 @@ zabbix_export:
               value: memory
           triggers:
             - uuid: 40f68e99de3b46089f859e114d796c2b
-              expression: min(/OPNsense by REST API/opns.mbuf.cluster.pused,5m)>{$OPNS.MBUF.UTIL.WARN}
+              expression: min(/OPNsense by REST API/opns.mbuf.cluster.pused,15m)>{$OPNS.MBUF.UTIL.WARN}
               dependencies:
                 - name: Kernel denied network memory requests
                   expression: change(/OPNsense by REST API/opns.mbuf.denied)>0
@@ -1294,7 +1297,7 @@ zabbix_export:
           name: 'OPNsense: mbuf statistics (raw)'
           type: HTTP_AGENT
           key: opns.mbuf.raw
-          delay: 1m
+          delay: '{$OPNS.INTERVAL.STATS}'
           history: '0'
           value_type: TEXT
           trends: '0'
@@ -1339,7 +1342,7 @@ zabbix_export:
           name: 'OPNsense: netisr statistics (raw)'
           type: HTTP_AGENT
           key: opns.netisr.raw
-          delay: 1m
+          delay: '{$OPNS.INTERVAL.STATS}'
           history: '0'
           value_type: TEXT
           trends: '0'
@@ -1480,7 +1483,7 @@ zabbix_export:
           name: 'OpenVPN: sessions (raw)'
           type: HTTP_AGENT
           key: opns.openvpn.raw
-          delay: 1m
+          delay: '{$OPNS.INTERVAL.STATS}'
           history: '0'
           trends: '0'
           value_type: TEXT
@@ -2066,7 +2069,7 @@ zabbix_export:
               value: firewall
           triggers:
             - uuid: c0d1801db6ee4edcb76c70be448e6848
-              expression: min(/OPNsense by REST API/opns.pf.srcnodes.pused,5m)>{$OPNS.PF.SRCNODES.UTIL.CRIT}
+              expression: min(/OPNsense by REST API/opns.pf.srcnodes.pused,15m)>{$OPNS.PF.SRCNODES.UTIL.CRIT}
               dependencies:
                 - name: pf source limit is being hit
                   expression: last(/OPNsense by REST API/opns.pf.counter.srclimit.rate)>0
@@ -2231,7 +2234,7 @@ zabbix_export:
           name: 'OPNsense: pf statistics (raw)'
           type: HTTP_AGENT
           key: opns.pfinfo.raw
-          delay: 1m
+          delay: '{$OPNS.INTERVAL.STATS}'
           history: '0'
           value_type: TEXT
           trends: '0'
@@ -2248,7 +2251,7 @@ zabbix_export:
           name: 'OPNsense: pf limits (raw)'
           type: HTTP_AGENT
           key: opns.pfmem.raw
-          delay: 1m
+          delay: '{$OPNS.INTERVAL.STATS}'
           history: '0'
           value_type: TEXT
           trends: '0'
@@ -2369,7 +2372,7 @@ zabbix_export:
           name: 'OPNsense: Protocol statistics (raw)'
           type: HTTP_AGENT
           key: opns.proto.raw
-          delay: 1m
+          delay: '{$OPNS.INTERVAL.STATS}'
           history: '0'
           value_type: TEXT
           trends: '0'
@@ -2602,7 +2605,7 @@ zabbix_export:
           name: 'OPNsense: Temperature sensors (raw)'
           type: HTTP_AGENT
           key: opns.temperature.raw
-          delay: 1m
+          delay: '{$OPNS.INTERVAL.STATS}'
           history: '0'
           value_type: TEXT
           trends: '0'
@@ -2761,7 +2764,7 @@ zabbix_export:
           name: RAW Unbound statistics
           type: HTTP_AGENT
           key: opns.unbound.raw
-          delay: 1m
+          delay: '{$OPNS.INTERVAL.STATS}'
           history: '0'
           value_type: TEXT
           trends: '0'
@@ -2842,7 +2845,7 @@ zabbix_export:
           units: '!q/s'
           triggers:
             - uuid: 4c6080d2e3944d05969c9aa18f2b6420
-              expression: min(/OPNsense by REST API/opns.unbound.requestlist.exceeded,5m)>0
+              expression: min(/OPNsense by REST API/opns.unbound.requestlist.exceeded,15m)>0
               name: DNS requests are being dropped
               priority: AVERAGE
               description: The request queue of the resolver overflowed, so queries were answered by nobody. Clients see a timeout, not an error.
@@ -4892,7 +4895,7 @@ zabbix_export:
                   value: '{#DEVICE}'
               trigger_prototypes:
                 - uuid: 8217649a9ae14ff6be99475632f5c7c9
-                  expression: avg(/OPNsense by REST API/opns.temperature[{#DEVICE}],5m)>{$OPNS.TEMP.CRIT:"{#DEVICE}"}
+                  expression: avg(/OPNsense by REST API/opns.temperature[{#DEVICE}],15m)>{$OPNS.TEMP.CRIT:"{#DEVICE}"}
                   name: Sensor {#DEVICE} is running hot
                   priority: HIGH
                   description: Sustained high temperature. Check fans, filters and ambient temperature. Adjust {$OPNS.TEMP.CRIT} per hardware, the default suits most x86 appliances.
@@ -4982,7 +4985,7 @@ zabbix_export:
           description: Certificates excluded from discovery, as a regular expression over the description. The default excludes nothing.
         - macro: '{$OPNS.CPU.UTIL.WARN}'
           value: '85'
-          description: Processor utilisation that counts as high, averaged over ten minutes.
+          description: Processor utilisation that counts as high, averaged over 15 minutes.
         - macro: '{$OPNS.DNS.HITRATIO.MIN}'
           value: '60'
           description: Cache hit ratio in percent below which the resolver is reported as working harder than it should. Informational, not a fault.
@@ -5031,6 +5034,9 @@ zabbix_export:
         - macro: '{$OPNS.TEMP.CRIT}'
           value: '80'
           description: Temperature threshold in degrees Celsius. Sensors on one board tolerate very different values, so this can be overridden per sensor with the sensor name as context, for example {$OPNS.TEMP.CRIT:"dev.cpu.0.temperature"}.
+        - macro: '{$OPNS.INTERVAL.STATS}'
+          value: 5m
+          description: 'Update interval of the statistics master items (interfaces, pf counters and limits, protocol, mbuf and netisr statistics, firewall actions, system activity, temperature, OpenVPN sessions, Unbound statistics). Every API call writes log lines on the firewall, so polling these every minute costs disk writes. Gateway, CARP, WireGuard and the state table stay at 1m. With values much above 5m, check the trigger time windows.'
       # --- dashboard rebuilt, see merged/dashboard.py ---
       dashboards:
         - uuid: 91c43f819db04379b80b032a8f79dea7

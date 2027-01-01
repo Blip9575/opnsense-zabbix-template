@@ -142,11 +142,19 @@ answer is HTTP 404, which is why the item ships disabled.
 | `{$OPNS.SECRET}` | empty | API secret |
 | `{$OPNS.PORT}` | `443` | HTTPS port of the web interface |
 
+### Polling intervals
+
+Every API call makes the firewall write log lines, so the template polls once a minute only where a minute matters: gateway status, CARP, WireGuard and the state table.
+
+| Macro | Default | Purpose |
+|---|---|---|
+| `{$OPNS.INTERVAL.STATS}` | `5m` | Interval of the statistics master items: interfaces, pf counters and limits, protocol, mbuf and netisr statistics, firewall actions, system activity, temperature, OpenVPN sessions and Unbound statistics. Interface and OpenVPN down alerts can take this long to appear. Set `1m` on a host for finer graphs and faster alerts |
+
 ### Thresholds
 
 | Macro | Default | Purpose |
 |-------|---------|---------|
-| `{$OPNS.CPU.UTIL.WARN}` | `85` | Processor utilisation counting as high, averaged over ten minutes |
+| `{$OPNS.CPU.UTIL.WARN}` | `85` | Processor utilisation counting as high, averaged over 15 minutes |
 | `{$OPNS.CPU.LOAD.MAX}` | `2` | Load average counting as high |
 | `{$OPNS.LOAD.AVG5.WARN}` | `4` | Absolute five minute load average counting as high |
 | `{$OPNS.LOAD.PERCORE.WARN}` | `1` | Five minute load per core, 1 means the cores are exactly saturated |
